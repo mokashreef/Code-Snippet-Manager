@@ -21,6 +21,8 @@ import {
     restoreBackup,
     validateSnippet,
     normalizeSnippet,
+    normalizeSnippetList,
+    getStorageDriver,
     getStoredTheme,
     setStoredTheme,
     IndexedDBStorageDriver,
@@ -73,6 +75,61 @@ describe('Storage & Data Access Layer (`js/storage.js`)', () => {
             assert.strictEqual(normalized.isFavorite, false);
             assert.ok(normalized.createdAt);
             assert.ok(normalized.updatedAt);
+        });
+
+        it('should not throw when normalizing null or non-object input', () => {
+            for (const bad of [null, undefined, 42, 'snippet', []]) {
+                const normalized = normalizeSnippet(bad);
+                assert.ok(normalized.id, 'Must generate unique ID');
+                assert.strictEqual(normalized.title, 'Untitled Snippet');
+                assert.strictEqual(normalized.language, 'javascript');
+                assert.strictEqual(normalized.code, '');
+                assert.deepStrictEqual(normalized.tags, []);
+                assert.strictEqual(normalized.isFavorite, false);
+            }
+        });
+
+        it('should drop corrupted entries when normalizing a list', () => {
+            const list = normalizeSnippetList([
+                null,
+                undefined,
+                42,
+                'snippet',
+                [],
+                { title: 'Kept', code: 'const a = 1;', language: 'javascript' }
+            ]);
+            assert.strictEqual(list.length, 1);
+            assert.strictEqual(list[0].title, 'Kept');
+            assert.deepStrictEqual(normalizeSnippetList(null), []);
+            assert.deepStrictEqual(normalizeSnippetList('not-an-array'), []);
+        });
+
+        it('should keep valid snippets when stored data contains null entries', () => {
+            resetStorageState();
+            getStorageDriver().setItem(STORAGE_KEY, JSON.stringify([
+                null,
+                { title: 'Survivor', code: 'const b = 2;', language: 'javascript' },
+                null,
+                42
+            ]));
+            const all = getAllSnippets();
+            assert.strictEqual(all.length, 1);
+            assert.strictEqual(all[0].title, 'Survivor');
+        });
+
+        it('should restore a backup containing null entries without losing valid ones', () => {
+            resetStorageState();
+            getStorageDriver().setItem(BACKUP_KEY, JSON.stringify({
+                createdAt: new Date().toISOString(),
+                data: JSON.stringify([
+                    null,
+                    { title: 'Restored', code: 'const c = 3;', language: 'javascript' }
+                ])
+            }));
+            assert.strictEqual(restoreBackup(), true);
+            const all = getAllSnippets();
+            assert.strictEqual(all.length, 1);
+            assert.strictEqual(all[0].title, 'Restored');
         });
     });
 
