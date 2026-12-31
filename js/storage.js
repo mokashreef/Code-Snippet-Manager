@@ -314,7 +314,7 @@ export async function initStorage(options = {}) {
                 try {
                     const parsed = JSON.parse(storedRaw);
                     if (Array.isArray(parsed)) {
-                        cachedSnippets = parsed.map(normalizeSnippet);
+                        cachedSnippets = normalizeSnippetList(parsed);
                     } else {
                         cachedSnippets = [];
                     }
@@ -351,7 +351,7 @@ export async function initStorage(options = {}) {
     if (rawData) {
         try {
             const parsed = JSON.parse(rawData);
-            cachedSnippets = Array.isArray(parsed) ? parsed.map(normalizeSnippet) : [];
+            cachedSnippets = normalizeSnippetList(parsed);
         } catch (e) {
             cachedSnippets = [];
         }
@@ -427,18 +427,33 @@ export function validateSnippet(snippet) {
 }
 
 export function normalizeSnippet(raw) {
+    // Guard against corrupted entries (null/undefined/primitives/arrays)
+    // so a single bad record cannot crash normalization of the whole list.
+    const source = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     const now = new Date().toISOString();
     return {
-        id: (raw.id && typeof raw.id === 'string') ? raw.id.trim() : generateId(),
-        title: (raw.title && typeof raw.title === 'string') ? raw.title.trim() : 'Untitled Snippet',
-        language: (raw.language && typeof raw.language === 'string') ? raw.language.toLowerCase().trim() : 'javascript',
-        code: typeof raw.code === 'string' ? raw.code : '',
-        description: typeof raw.description === 'string' ? raw.description.trim() : '',
-        tags: parseTags(raw.tags),
-        isFavorite: Boolean(raw.isFavorite),
-        createdAt: (raw.createdAt && !isNaN(Date.parse(raw.createdAt))) ? raw.createdAt : now,
-        updatedAt: (raw.updatedAt && !isNaN(Date.parse(raw.updatedAt))) ? raw.updatedAt : now
+        id: (source.id && typeof source.id === 'string') ? source.id.trim() : generateId(),
+        title: (source.title && typeof source.title === 'string') ? source.title.trim() : 'Untitled Snippet',
+        language: (source.language && typeof source.language === 'string') ? source.language.toLowerCase().trim() : 'javascript',
+        code: typeof source.code === 'string' ? source.code : '',
+        description: typeof source.description === 'string' ? source.description.trim() : '',
+        tags: parseTags(source.tags),
+        isFavorite: Boolean(source.isFavorite),
+        createdAt: (source.createdAt && !isNaN(Date.parse(source.createdAt))) ? source.createdAt : now,
+        updatedAt: (source.updatedAt && !isNaN(Date.parse(source.updatedAt))) ? source.updatedAt : now
     };
+}
+
+/**
+ * Normalizes a stored snippet collection, dropping corrupted entries
+ * (null/undefined/primitives/arrays) instead of turning them into
+ * phantom "Untitled Snippet" records or losing the valid entries.
+ */
+export function normalizeSnippetList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+        .filter(item => item && typeof item === 'object' && !Array.isArray(item))
+        .map(normalizeSnippet);
 }
 
 export function getAllSnippets() {
@@ -463,7 +478,7 @@ export function getAllSnippets() {
             return [];
         }
 
-        cachedSnippets = parsed.map(normalizeSnippet);
+        cachedSnippets = normalizeSnippetList(parsed);
         isCacheLoaded = true;
         return cachedSnippets.map(s => ({ ...s, tags: [...s.tags] }));
     } catch (error) {
@@ -479,7 +494,7 @@ export async function getAllSnippetsAsync() {
             if (!rawJson) return [];
             const parsed = JSON.parse(rawJson);
             if (Array.isArray(parsed)) {
-                cachedSnippets = parsed.map(normalizeSnippet);
+                cachedSnippets = normalizeSnippetList(parsed);
                 isCacheLoaded = true;
                 return cachedSnippets.map(s => ({ ...s, tags: [...s.tags] }));
             }
@@ -794,9 +809,7 @@ export function importSnippets(jsonString, { mode = 'merge' } = {}) {
             backupCurrent();
         }
 
-        const validSnippets = validation.rawSnippets
-            .filter(item => item && typeof item === 'object')
-            .map(normalizeSnippet);
+        const validSnippets = normalizeSnippetList(validation.rawSnippets);
 
         if (mode === 'replace') {
             persistSnippets(validSnippets);
@@ -911,7 +924,7 @@ export function restoreBackup() {
         const restoredSnippets = JSON.parse(parsed.data);
         if (!Array.isArray(restoredSnippets)) return false;
 
-        persistSnippets(restoredSnippets.map(normalizeSnippet));
+        persistSnippets(normalizeSnippetList(restoredSnippets));
         return true;
     } catch (error) {
         console.error('Failed to restore backup:', error);
